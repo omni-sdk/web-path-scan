@@ -1,0 +1,9 @@
+# 扫描产物与临时字典
+big_dict.txt
+big_scan_result.txt
+test_root.txt
+result.txt
+*.log
+
+# 本地构建产物（如需发布二进制，可删除此行）
+# web-path-scan.exe

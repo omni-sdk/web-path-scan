@@ -1,6 +1,6 @@
 // config.go - 配置定义与数据结构
-// 日期：2026-07-29
-// 版本：1.0.0
+// 日期：2026-07-30
+// 版本：1.1.0
 package main
 
 import "time"
@@ -17,6 +17,7 @@ type Config struct {
 	Concurrency int           // 并发协程数量
 	Delay       time.Duration // 请求间隔
 	OutFile     string        // 结果输出文件
+	CrawlDepth  int           // 爬虫最大深度
 }
 
 // ScanResult 单次探测结果
