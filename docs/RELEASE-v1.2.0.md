@@ -13,11 +13,12 @@
 
 ## 二进制
 
-- 文件：`bin/web-path-scan.exe`
-- 大小：6,518,272 字节
-- SHA256：`b85966b53b71c10f68956b16ef023b4f82eed7509296e75a7dad79c7ce2b9a43`
+- 文件：`bin/web-path-scan.exe`（已入库，见提交 `2870236`）
+- 大小：6,518,784 字节
+- SHA256：`d6fdeb3d7683b7787f055792b47b2dcd30a849712ababced750afee0ca0eb931`
 - 构建：`go build -trimpath -ldflags "-s -w" -o bin/web-path-scan.exe ./cmd/web-path-scan`
 - 平台：windows/amd64，Go 1.26.2
+- 说明：仓库根目录的历史二进制 `web-path-scan.exe` 已清理，统一由 `bin/` 存放
 
 ## 新增功能
 

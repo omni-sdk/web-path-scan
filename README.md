@@ -30,11 +30,16 @@ web-path-scan/
 ├── docs/
 │   ├── TESTING.md                测试文档
 │   └── CHANGELOG.md              更新记录
+├── bin/
+│   └── web-path-scan.exe         发布二进制（已入库，可直接使用）
 ├── _legacy/                      旧版源码（不参与构建，仅备查）
 └── go.mod
 ```
 
 零第三方依赖，无需 go.sum。
+
+> **二进制位置说明**：可执行文件统一位于 `bin/web-path-scan.exe`。
+> 仓库根目录不再存放 exe；历史版本遗留在根目录的 `web-path-scan.exe` 已于 v1.2.0 清理。
 
 ## 编译
 
@@ -42,6 +47,14 @@ web-path-scan/
 cd web-path-scan
 go build -o bin/web-path-scan.exe ./cmd/web-path-scan
 ```
+
+仓库已入库一份 windows/amd64 构建产物 `bin/web-path-scan.exe`，克隆后可直接运行，无需本地编译：
+
+```bash
+bin/web-path-scan.exe -h
+```
+
+自行编译时请保持输出路径为 `bin/web-path-scan.exe`，以保证与文档、测试脚本（`tests/integration/*.py` 默认读取该路径）一致。
 
 ## 命令行参数
 
