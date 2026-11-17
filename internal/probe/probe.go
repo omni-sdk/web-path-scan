@@ -2,6 +2,7 @@
 package probe
 
 import (
+	"bytes"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -11,6 +12,11 @@ import (
 	"strings"
 
 	"web-path-scan/internal/config"
+)
+
+const (
+	maxBodyBytes  = 1024 * 1024 // 保存 body 上限 1MB
+	drainLimit    = 64 * 1024   // 无需 body 且长度已知时，最多读这么多用于复用连接
 )
 
 // Prober HTTP 探测器
@@ -24,8 +30,9 @@ type Prober struct {
 // Response 探测返回的完整信息
 type Response struct {
 	Code        int
-	Body        string
-	Length      int64
+	Body        string // 仅 wantBody 时填充，上限 1MB
+	Length      int64  // 响应体真实长度；未知长度时为实际读取字节数
+	Truncated   bool   // body 是否因 1MB 上限被截断
 	Location    string
 	ContentType string
 }
@@ -52,44 +59,13 @@ func New(cfg config.Config) *Prober {
 	}
 }
 
-// Probe 仅探测状态码与元信息，不读取 body
-func (p *Prober) Probe(target string, path string) (config.ScanResult, bool) {
-	url := target + path
-	req, err := http.NewRequest(p.method, url, nil)
-	if err != nil {
-		if p.verbose {
-			fmt.Fprintf(os.Stderr, "[DEBUG] request create failed for %s: %v\n", url, err)
-		}
-		return config.ScanResult{}, false
-	}
-	if p.userAgent != "" {
-		req.Header.Set("User-Agent", p.userAgent)
-	}
-	resp, err := p.client.Do(req)
-	if err != nil {
-		if p.verbose {
-			fmt.Fprintf(os.Stderr, "[DEBUG] request failed for %s: %v\n", url, err)
-		}
-		return config.ScanResult{}, false
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
-	if p.verbose {
-		fmt.Fprintf(os.Stderr, "[DEBUG] %s -> %d\n", url, resp.StatusCode)
-	}
-
-	return config.ScanResult{
-		Target:      target,
-		Path:        path,
-		StatusCode:  resp.StatusCode,
-		Length:      resp.ContentLength,
-		Location:    resp.Header.Get("Location"),
-		ContentType: resp.Header.Get("Content-Type"),
-	}, true
-}
-
-// ProbeFull 探测并读取 body（限 1MB），返回完整信息
-func (p *Prober) ProbeFull(target string, path string) (Response, bool) {
+// Fetch 唯一网络出口：一次请求拿全所需字段。
+// wantBody=true 时读取并保存 body（上限 1MB），用于标题/关键字判断；
+// 否则尽量只消费少量数据以复用连接。
+// 长度取值规则（修复 BUG-1/BUG-2）：
+//   - 服务端声明了 Content-Length（>=0）→ 直接采用，不因 body 截断而失真
+//   - 未声明（chunked / gzip 解压后为 -1）→ 读满计数得到真实字节数
+func (p *Prober) Fetch(target string, path string, wantBody bool) (Response, bool) {
 	url := target + path
 	req, err := http.NewRequest(p.method, url, nil)
 	if err != nil {
@@ -110,27 +86,43 @@ func (p *Prober) ProbeFull(target string, path string) (Response, bool) {
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-	if err != nil {
-		if p.verbose {
-			fmt.Fprintf(os.Stderr, "[DEBUG] read body failed for %s: %v\n", url, err)
-		}
-		return Response{
-			Code:        resp.StatusCode,
-			Location:    resp.Header.Get("Location"),
-			ContentType: resp.Header.Get("Content-Type"),
-		}, true
-	}
-	if p.verbose {
-		fmt.Fprintf(os.Stderr, "[DEBUG] %s -> %d\n", url, resp.StatusCode)
-	}
-	return Response{
+	out := Response{
 		Code:        resp.StatusCode,
-		Body:        string(bodyBytes),
-		Length:      int64(len(bodyBytes)),
 		Location:    resp.Header.Get("Location"),
 		ContentType: resp.Header.Get("Content-Type"),
-	}, true
+	}
+
+	if resp.ContentLength >= 0 {
+		out.Length = resp.ContentLength
+		if wantBody {
+			b, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+			if rerr != nil {
+				if p.verbose {
+					fmt.Fprintf(os.Stderr, "[DEBUG] read body failed for %s: %v\n", url, rerr)
+				}
+			} else {
+				out.Body = string(b)
+				out.Truncated = int64(len(b)) >= maxBodyBytes && resp.ContentLength > maxBodyBytes
+			}
+		} else {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, drainLimit))
+		}
+	} else {
+		// 长度未知：读满计数（同时保留前 1MB 供 body 判断）
+		var buf bytes.Buffer
+		n1, _ := io.Copy(&buf, io.LimitReader(resp.Body, maxBodyBytes))
+		n2, _ := io.Copy(io.Discard, resp.Body)
+		out.Length = n1 + n2
+		if wantBody {
+			out.Body = buf.String()
+			out.Truncated = n1 >= maxBodyBytes
+		}
+	}
+
+	if p.verbose {
+		fmt.Fprintf(os.Stderr, "[DEBUG] %s -> %d (len=%d, body=%v)\n", url, out.Code, out.Length, wantBody)
+	}
+	return out, true
 }
 
 // ExtractTitle 提取页面标题

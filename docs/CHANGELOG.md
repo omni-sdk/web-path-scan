@@ -74,3 +74,24 @@
 - **二进制统一存放于 `bin/`**：清理仓库根目录的历史 `web-path-scan.exe`（v1.1.0 产物，8.97MB），发布二进制仅保留 `bin/web-path-scan.exe`，并已入库。
 - `.gitignore` 调整为仅放行 `bin/web-path-scan.exe`，其余 `bin/*` 与 `*.exe` 继续忽略；测试自签证书与私钥继续忽略。
 - README 补充二进制位置说明与克隆后直接运行方式；RELEASE-v1.2.0 更新为实际入库二进制的 SHA256。
+## [v1.2.2] - 2026-11-17
+
+### 修复（正确性）
+- **BUG-1 长度失真**：`Probe` 用 `Content-Length`、`ProbeFull` 用实际字节（且被 1MB 上限截断），同一路径开/不开 `-title` 长度不一致，导致 `-exclude-size` 基线失效。现统一取值规则：服务端声明长度优先采用，未声明时按实际读取字节计数。
+- **BUG-2 长度 -1**：chunked 与 gzip 响应无 `Content-Length`，原实现输出 `-1`，`-exclude-size` 对其完全失效。现按实际读取字节数计数，输出真实长度。
+- **BUG-3 `-title` 开关失效**：爬虫模式 `crawl()` 无条件填充标题，`-title` 关不掉。现标题仅在 `-title` 开启时填充，与字典模式一致。
+
+### 变更（架构）
+- **采集与判断分离**：`Probe` + `ProbeFull` 两条采集路径合并为单一 `Fetch(target, path, wantBody)`；`Filter.keep` 改为纯函数 `Filter.Decide(target, path, Response)`，不再触发任何网络请求。
+- **消除二次请求（BUG-5）**：字典模式开 `-filter-string` / `-match-string` / `-title` 时，原实现先 `Probe` 再 `ProbeFull`，请求翻倍。现单次 `Fetch` 拿全，请求数减半。
+- `probe.Response` 新增 `Truncated` 字段，标记 body 是否因 1MB 上限截断。
+- `Filter` 新增 `NeedBody()`，由规则自动决定是否读 body。
+
+### 测试
+- 单元测试更新至新 API，新增 `TestFilterTitleOnlyWhenEnabled`、`TestDecideLengthPassthrough`、`TestNeedBody` 锁定修复。
+- 多维扩展测试新增 MD-25~MD-31 共 7 个 bug 回归用例。
+- 结果：单元 PASS、Go 集成 18/18、场景 20/20、多维 31/31，`go vet` 干净。
+
+### 兼容性
+- CLI 参数无变化，输出列数不变（7 列）。
+- 行为变化：chunked/gzip 路径的长度由 `-1` 变为真实字节数；爬虫模式不再无条件输出标题。依赖旧行为的脚本需注意。

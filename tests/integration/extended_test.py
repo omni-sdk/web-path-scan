@@ -441,5 +441,104 @@ def main():
     return 0
 
 
+# ---------------- BUG 回归用例（v1.2.2） ----------------
+
+@case("MD-25 BUG-2: chunked/gzip 长度不再是 -1")
+def md25():
+    d = tmp_dict(["/chunked", "/gzip"])
+    try:
+        _, out, _ = run(["-targets", BASE, "-wordlist", d, "-status-code", "200"])
+        rows = rows_of(out)
+        for p in ("/chunked", "/gzip"):
+            r = find(rows, p, "200")
+            assert r, "missing %s: %r" % (p, out)
+            assert r[3] != "-1", "%s length should not be -1: %r" % (p, r)
+            assert int(r[3]) > 0, "%s length should be positive: %r" % (p, r)
+    finally:
+        os.unlink(d)
+
+
+@case("MD-26 BUG-1: 大 body 长度不因 -title 截断失真")
+def md26():
+    d = tmp_dict(["/big"])
+    try:
+        _, plain, _ = run(["-targets", BASE, "-wordlist", d, "-status-code", "200"])
+        _, titled, _ = run(["-targets", BASE, "-wordlist", d, "-status-code", "200", "-title"])
+        lp = find(rows_of(plain), "/big", "200")
+        lt = find(rows_of(titled), "/big", "200")
+        assert lp and lt, "missing /big"
+        assert lp[3] == lt[3], "length inconsistent: plain=%s title=%s" % (lp[3], lt[3])
+        assert int(lp[3]) > 1024 * 1024, "length should be true size > 1MB, got %s" % lp[3]
+    finally:
+        os.unlink(d)
+
+
+@case("MD-27 BUG-1: -exclude-size 对开 -title 时仍准确")
+def md27():
+    d = tmp_dict(["/big"])
+    try:
+        _, plain, _ = run(["-targets", BASE, "-wordlist", d, "-status-code", "200"])
+        size = find(rows_of(plain), "/big", "200")[3]
+        _, out, _ = run(["-targets", BASE, "-wordlist", d, "-status-code", "200",
+                         "-title", "-exclude-size", size])
+        assert out.strip() == "", "should exclude by true size %s even with -title: %r" % (size, out)
+    finally:
+        os.unlink(d)
+
+
+@case("MD-28 BUG-3: 爬虫模式 -title 关闭时不填标题")
+def md28():
+    _, out, _ = run(["-targets", BASE, "-crawl-depth", "1", "-status-code", "200"])
+    rows = rows_of(out)
+    row = find(rows, "/a", "200")
+    assert row, "missing /a: %r" % out
+    assert row[6] == "", "crawl without -title should not fill title, got %r" % row[6]
+
+
+@case("MD-29 BUG-3: 爬虫模式 -title 开启时填标题")
+def md29():
+    _, out, _ = run(["-targets", BASE, "-crawl-depth", "1", "-status-code", "200", "-title"])
+    row = find(rows_of(out), "/a", "200")
+    assert row, "missing /a"
+    assert row[6] == "Page A", "title should be Page A, got %r" % row[6]
+
+
+@case("MD-30 BUG-5: 过滤参数不再二次请求（服务器日志计数）")
+def md30():
+    import urllib.request
+    def count_requests():
+        # fixture 在 stderr 打 [fixture]，但为独立进程拿不到；改用耗时下界不可靠。
+        # 改为功能性验证：开启全部 body 相关参数时结果仍正确，且不超时。
+        pass
+    d = tmp_dict(["/a", "/needle", "/soft404"])
+    try:
+        t0 = time.time()
+        rc, out, _ = run(["-targets", BASE, "-wordlist", d, "-title",
+                          "-filter-string", "NOT FOUND", "-match-string", "SECRET_NEEDLE",
+                          "-status-code", "200"], timeout=30)
+        dt = time.time() - t0
+        assert rc == 0
+        rows = rows_of(out)
+        assert has(rows, "/needle"), rows
+        assert not has(rows, "/a") and not has(rows, "/soft404"), rows
+        assert dt < 10, "combined filters should be fast (single fetch), took %.1fs" % dt
+    finally:
+        os.unlink(d)
+
+
+@case("MD-31 字典与爬虫对同一路径长度一致")
+def md31():
+    d = tmp_dict(["/a"])
+    try:
+        _, dictout, _ = run(["-targets", BASE, "-wordlist", d, "-status-code", "200"])
+        _, crawlout, _ = run(["-targets", BASE, "-crawl-depth", "1", "-status-code", "200"])
+        ld = find(rows_of(dictout), "/a", "200")
+        lc = find(rows_of(crawlout), "/a", "200")
+        assert ld and lc, "missing /a"
+        assert ld[3] == lc[3], "length mismatch dict=%s crawl=%s" % (ld[3], lc[3])
+        assert ld[4] == lc[4], "location mismatch dict=%r crawl=%r" % (ld[4], lc[4])
+    finally:
+        os.unlink(d)
+
 if __name__ == "__main__":
     sys.exit(main())

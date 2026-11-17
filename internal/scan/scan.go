@@ -15,7 +15,7 @@ import (
 	"web-path-scan/internal/probe"
 )
 
-// Filter 结果过滤规则（软404、关键字过滤）
+// Filter 结果过滤规则（软404、关键字过滤、标题）
 type Filter struct {
 	excludeSize  int64
 	filterString string
@@ -35,6 +35,11 @@ func NewFilter(cfg config.Config) *Filter {
 	}
 }
 
+// NeedBody 是否需要读取 body（关键字判断或抓标题）
+func (f *Filter) NeedBody() bool {
+	return f.filterString != "" || f.matchString != "" || f.showTitle
+}
+
 func (f *Filter) codeMatch(code int) bool {
 	for _, c := range f.validCodes {
 		if code == c {
@@ -44,24 +49,33 @@ func (f *Filter) codeMatch(code int) bool {
 	return false
 }
 
-// keep 判断结果是否保留；body 用于关键字与标题判断
-func (f *Filter) keep(r config.ScanResult, body string) bool {
+// Decide 纯判断：输入采集结果，返回保留与否及最终记录（不再发任何请求）
+func (f *Filter) Decide(target, pth string, resp probe.Response) (config.ScanResult, bool) {
+	r := config.ScanResult{
+		Target:      target,
+		Path:        pth,
+		StatusCode:  resp.Code,
+		Length:      resp.Length,
+		Location:    resp.Location,
+		ContentType: resp.ContentType,
+	}
 	if !f.codeMatch(r.StatusCode) {
-		return false
+		return r, false
 	}
 	if f.excludeSize > 0 && r.Length == f.excludeSize {
-		return false
+		return r, false
 	}
-	if f.filterString != "" && strings.Contains(body, f.filterString) {
-		return false
+	if f.filterString != "" && strings.Contains(resp.Body, f.filterString) {
+		return r, false
 	}
-	if f.matchString != "" && !strings.Contains(body, f.matchString) {
-		return false
+	if f.matchString != "" && !strings.Contains(resp.Body, f.matchString) {
+		return r, false
 	}
-	if f.showTitle && r.Title == "" {
-		r.Title = probe.ExtractTitle(body)
+	// 标题仅在显式开启时填充（修复 BUG-3：爬虫模式不再无条件填标题）
+	if f.showTitle {
+		r.Title = probe.ExtractTitle(resp.Body)
 	}
-	return true
+	return r, true
 }
 
 // LoadWordlist 加载字典，每行一个路径，自动补 /，跳过空行与 # 注释
@@ -99,26 +113,18 @@ func RunDict(cfg config.Config, p *probe.Prober, w *output.Writer, f *Filter, pa
 	}
 	jobs := make(chan job, cfg.Concurrency*4)
 	var wg sync.WaitGroup
+	needBody := f.NeedBody()
 	for i := 0; i < cfg.Concurrency; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				res, ok := p.Probe(j.target, j.path)
+				// 单次请求拿全，避免二次请求（修复 BUG-5）
+				resp, ok := p.Fetch(j.target, j.path, needBody)
 				if !ok {
 					continue
 				}
-				// 需要 body 才能做关键字/标题判断时再读 body
-				needBody := f.filterString != "" || f.matchString != "" || f.showTitle
-				var body string
-				if needBody && f.codeMatch(res.StatusCode) {
-					if full, ok2 := p.ProbeFull(j.target, j.path); ok2 {
-						body = full.Body
-						res.Length = full.Length
-						res.Title = probe.ExtractTitle(full.Body)
-					}
-				}
-				if f.keep(res, body) {
+				if res, keep := f.Decide(j.target, j.path, resp); keep {
 					w.Write(res)
 				}
 				if cfg.Delay > 0 {
@@ -155,20 +161,12 @@ func crawl(target, pth string, cfg config.Config, p *probe.Prober, w *output.Wri
 	}
 	visited[key] = true
 
-	resp, ok := p.ProbeFull(target, pth)
+	// 爬虫需要 body 提取链接，故强制读取；判断逻辑与字典模式完全一致
+	resp, ok := p.Fetch(target, pth, true)
 	if !ok {
 		return
 	}
-	res := config.ScanResult{
-		Target:      target,
-		Path:        pth,
-		StatusCode:  resp.Code,
-		Length:      resp.Length,
-		Location:    resp.Location,
-		ContentType: resp.ContentType,
-		Title:       probe.ExtractTitle(resp.Body),
-	}
-	if f.keep(res, resp.Body) {
+	if res, keep := f.Decide(target, pth, resp); keep {
 		w.Write(res)
 	}
 	if depth >= cfg.CrawlDepth {
@@ -239,7 +237,6 @@ func normalizePath(currentPath, newPath string) string {
 		strings.HasPrefix(lower, "data:") || strings.HasPrefix(np, "#") {
 		return ""
 	}
-	// 去掉 fragment
 	if i := strings.Index(np, "#"); i >= 0 {
 		np = np[:i]
 	}
