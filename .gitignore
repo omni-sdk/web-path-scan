@@ -9,9 +9,11 @@ result.txt
 test_run_result.txt
 test_crawl_result.txt
 
-# 本地构建产物（发布二进制请通过 Release 附件分发，勿入库）
-bin/
+# 构建产物：仅放行发布二进制 bin/web-path-scan.exe，其余忽略
+bin/*
+!bin/web-path-scan.exe
 *.exe
+!bin/web-path-scan.exe
 
 # 测试用自签证书：由测试按需自动生成，禁止提交私钥
 tests/fixtures/certs/
