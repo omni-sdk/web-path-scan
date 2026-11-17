@@ -5,5 +5,14 @@ test_root.txt
 result.txt
 *.log
 
-# 本地构建产物（如需发布二进制，可删除此行）
-# web-path-scan.exe
+# 测试运行产物
+test_run_result.txt
+test_crawl_result.txt
+
+# 本地构建产物（发布二进制请通过 Release 附件分发，勿入库）
+bin/
+*.exe
+
+# 测试用自签证书：由测试按需自动生成，禁止提交私钥
+tests/fixtures/certs/
+*.pem
